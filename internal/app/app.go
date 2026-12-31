@@ -415,8 +415,10 @@ func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request) {
 
 func parseCommaDecimal(value string) (int64, error) {
 	value = strings.TrimSpace(value)
-	value = strings.ReplaceAll(value, ".", "")
-	value = strings.ReplaceAll(value, ",", ".")
+	if strings.Contains(value, ",") {
+		value = strings.ReplaceAll(value, ".", "")
+		value = strings.ReplaceAll(value, ",", ".")
+	}
 	var whole, fraction int64
 	parts := strings.SplitN(value, ".", 2)
 	if parts[0] == "" {
@@ -622,9 +624,11 @@ func (s *Server) apiCreateSale(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "Não foi possível iniciar a venda.")
 		return
 	}
+	var registerSessionID sql.NullInt64
+	_ = tx.QueryRow(`SELECT id FROM register_sessions WHERE cashier_id=? AND status='open' ORDER BY id DESC LIMIT 1`, u.ID).Scan(&registerSessionID)
 	suffix, _ := randomToken(4)
 	number := "V-" + time.Now().Format("20060102-150405") + "-" + suffix[:6]
-	res, err := tx.Exec(`INSERT INTO sales(sale_number,cashier_id,status) VALUES(?,?, 'draft')`, number, u.ID)
+	res, err := tx.Exec(`INSERT INTO sales(sale_number,register_session_id,cashier_id,status) VALUES(?,?,?, 'draft')`, number, registerSessionID, u.ID)
 	if err != nil {
 		tx.Rollback()
 		writeError(w, 500, "internal_error", "Não foi possível criar a venda.")
@@ -1006,7 +1010,7 @@ func (s *Server) apiCloseRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var salesCash int64
-	_ = tx.QueryRow(`SELECT COALESCE(SUM(p.amount_cents-p.amount_cents+p.amount_cents),0) FROM payments p JOIN sales s ON s.id=p.sale_id JOIN register_sessions rs ON rs.id=s.register_session_id WHERE rs.id=? AND p.method='cash' AND s.status='completed'`, id).Scan(&salesCash)
+	_ = tx.QueryRow(`SELECT COALESCE(SUM(p.amount_cents),0) FROM payments p JOIN sales s ON s.id=p.sale_id WHERE s.register_session_id=? AND p.method='cash' AND s.status='completed'`, id).Scan(&salesCash)
 	var movements int64
 	_ = tx.QueryRow(`SELECT COALESCE(SUM(CASE WHEN type='sale' THEN amount_cents WHEN type='addition' THEN amount_cents WHEN type='withdrawal' THEN -amount_cents ELSE 0 END),0) FROM cash_movements WHERE register_session_id=?`, id).Scan(&movements)
 	expected := opening + salesCash + movements
