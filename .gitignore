@@ -3,6 +3,7 @@ data/
 *.db-shm
 *.db-wal
 bin/
+/pos
 node_modules/
 playwright-report/
 test-results/
