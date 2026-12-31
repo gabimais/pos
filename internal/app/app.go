@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -104,6 +106,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/registers/close", s.requireAuth(s.apiCloseRegister))
 	s.mux.HandleFunc("GET /api/v1/exports/products.csv", s.requireAuth(s.exportProductsCSV))
 	s.mux.HandleFunc("GET /api/v1/exports/sales.csv", s.requireAuth(s.exportSalesCSV))
+	s.mux.HandleFunc("GET /api/v1/exports/backup.db", s.requireAuth(s.requireRole("admin")(s.backupDatabase)))
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
@@ -1026,6 +1029,27 @@ func (s *Server) apiCloseRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"expected_cents": expected, "actual_cents": body.ActualCents, "discrepancy_cents": discrepancy})
+}
+
+func (s *Server) backupDatabase(w http.ResponseWriter, r *http.Request) {
+	dir := "data/backups"
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		writeError(w, 500, "internal_error", "Não foi possível preparar o backup.")
+		return
+	}
+	name := "meridian-" + time.Now().UTC().Format("20060102-150405") + ".db"
+	path, err := filepath.Abs(filepath.Join(dir, name))
+	if err != nil {
+		writeError(w, 500, "internal_error", "Não foi possível localizar o destino.")
+		return
+	}
+	if _, err := s.db.Exec(`VACUUM INTO ?`, path); err != nil {
+		writeError(w, 500, "internal_error", "Não foi possível concluir o backup.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	http.ServeFile(w, r, path)
 }
 
 func (s *Server) exportProductsCSV(w http.ResponseWriter, r *http.Request) {
